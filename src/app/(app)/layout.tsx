@@ -1,12 +1,18 @@
 import { Suspense } from "react"
 import { requireUser } from "@/lib/auth"
 import { AppShell } from "@/components/layout/app-shell"
+import { getAppNotifications } from "@/lib/data/store"
 
 export const instant = false
 
 async function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   const user = await requireUser()
-  return <AppShell userName={user.name}>{children}</AppShell>
+  const notifications = await getAppNotifications()
+  return (
+    <AppShell userName={user.name} notifications={notifications}>
+      {children}
+    </AppShell>
+  )
 }
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {

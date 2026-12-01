@@ -11,7 +11,7 @@ import { formatDate, formatMoney } from "@/lib/format"
 import type {
   OrderStatus,
   OrderType,
-  PaymentStatus,
+  PaymentFilter,
   ScheduleFilter,
 } from "@/lib/types"
 
@@ -31,9 +31,7 @@ export default async function OrdersPage({
   const type = (typeof params.type === "string" ? params.type : "all") as
     | OrderType
     | "all"
-  const payment = (typeof params.payment === "string" ? params.payment : "all") as
-    | PaymentStatus
-    | "all"
+  const payment = (typeof params.payment === "string" ? params.payment : "all") as PaymentFilter
   const status = (typeof params.status === "string" ? params.status : "all") as
     | OrderStatus
     | "all"

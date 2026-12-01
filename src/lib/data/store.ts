@@ -8,6 +8,7 @@ import {
   dbListCustomers,
   dbListMenuItems,
   dbListOrders,
+  dbRecordPayment,
   dbUpdateOrder,
 } from "@/lib/data/db"
 import { ensureSupabaseSeeded } from "@/lib/data/ensure-seed"
@@ -18,7 +19,9 @@ import {
   seedOrders,
 } from "@/lib/data/seed"
 import { canUseSupabaseData } from "@/lib/supabase/admin"
+import { balanceDue, formatMoney, formatRelativeTime } from "@/lib/format"
 import type {
+  AppNotification,
   Customer,
   MenuCategory,
   MenuItem,
@@ -26,6 +29,7 @@ import type {
   OrderFilters,
   OrderInput,
   OrderLineItem,
+  PaymentStatus,
 } from "@/lib/types"
 
 async function ready() {
@@ -130,7 +134,11 @@ export async function listOrders(filters: OrderFilters = {}): Promise<Order[]> {
     orders = orders.filter((o) => o.order_type === filters.type)
   }
   if (filters.payment && filters.payment !== "all") {
-    orders = orders.filter((o) => o.payment_status === filters.payment)
+    if (filters.payment === "unpaid") {
+      orders = orders.filter((o) => balanceDue(o.total_price, o.amount_paid) > 0)
+    } else {
+      orders = orders.filter((o) => o.payment_status === filters.payment)
+    }
   }
   if (filters.status && filters.status !== "all") {
     orders = orders.filter((o) => o.status === filters.status)
@@ -376,4 +384,101 @@ export async function updateOrder(id: string, input: OrderInput): Promise<Order 
   }
   store.orders[index] = updated
   return withCustomer(updated)
+}
+
+export async function recordPayment(
+  id: string,
+  {
+    amountCad,
+    noteLine,
+  }: {
+    amountCad: number
+    noteLine?: string | null
+  }
+): Promise<Order | null> {
+  await ready()
+  const existing = await getOrderById(id)
+  if (!existing) return null
+
+  const nextPaid = Math.min(
+    existing.total_price,
+    Math.max(0, existing.amount_paid + Math.max(0, amountCad))
+  )
+  const paymentStatus: PaymentStatus =
+    nextPaid <= 0
+      ? "pending"
+      : nextPaid + 0.009 >= existing.total_price
+        ? "paid"
+        : "partial"
+
+  const notes = noteLine
+    ? [existing.notes, noteLine].filter(Boolean).join("\n")
+    : existing.notes
+
+  if (await useSupabase()) {
+    return dbRecordPayment(existing.id, nextPaid, paymentStatus, notes)
+  }
+
+  const store = getStore()
+  const index = store.orders.findIndex((o) => o.id === existing.id)
+  if (index < 0) return null
+  store.orders[index] = {
+    ...store.orders[index],
+    amount_paid: nextPaid,
+    payment_status: paymentStatus,
+    notes,
+    updated_at: new Date().toISOString(),
+  }
+  return withCustomer(store.orders[index])
+}
+
+export async function getAppNotifications(limit = 12): Promise<AppNotification[]> {
+  await ready()
+  const orders = await listOrders()
+  const today = new Date().toISOString().slice(0, 10)
+  const in7 = new Date()
+  in7.setDate(in7.getDate() + 7)
+  const in7Str = in7.toISOString().slice(0, 10)
+  const items: AppNotification[] = []
+
+  const unpaid = orders
+    .filter((o) => balanceDue(o.total_price, o.amount_paid) > 0 && o.status !== "cancelled")
+    .sort((a, b) => balanceDue(b.total_price, b.amount_paid) - balanceDue(a.total_price, a.amount_paid))
+    .slice(0, 6)
+
+  for (const order of unpaid) {
+    const due = balanceDue(order.total_price, order.amount_paid)
+    items.push({
+      id: `balance-${order.id}`,
+      title: "Balance due",
+      body: `${order.order_number} · ${order.customer_name} still owes ${formatMoney(due)}.`,
+      href: `/orders/${order.id}`,
+      read: false,
+      createdAt: formatRelativeTime(order.updated_at) || "Recently",
+    })
+  }
+
+  const upcoming = orders
+    .filter(
+      (o) =>
+        o.event_date >= today &&
+        o.event_date <= in7Str &&
+        o.status !== "cancelled" &&
+        o.status !== "completed"
+    )
+    .sort((a, b) => a.event_date.localeCompare(b.event_date))
+    .slice(0, 6)
+
+  for (const order of upcoming) {
+    items.push({
+      id: `upcoming-${order.id}`,
+      title: order.order_type === "event_catering" ? "Upcoming catering event" : "Upcoming delivery",
+      body: `${order.customer_name} · ${order.event_date}${order.event_time ? ` · ${order.event_time}` : ""}`,
+      href: `/orders/${order.id}`,
+      read: false,
+      createdAt: formatRelativeTime(`${order.event_date}T12:00:00.000Z`) || order.event_date,
+    })
+  }
+
+  return items.slice(0, limit)
 }

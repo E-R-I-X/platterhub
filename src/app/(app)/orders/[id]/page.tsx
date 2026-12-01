@@ -13,6 +13,7 @@ import {
   Users,
   Wallet,
 } from "lucide-react"
+import { RecordPaymentForm } from "@/components/orders/record-payment-form"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { OrderTypeBadge, PaymentBadge } from "@/components/shared/status-badge"
@@ -300,6 +301,9 @@ export default async function OrderDetailPage({
             <p className="mt-2 text-xs text-olive/70">
               {formatOrderType(order.order_type)} · {order.order_number}
             </p>
+            <p className="mt-3 text-sm text-olive/80">
+              Amount paid {formatMoney(order.amount_paid)}
+            </p>
           </div>
           <div className="flex flex-col justify-center p-6">
             <p className="text-sm text-muted-foreground">Balance Due</p>
@@ -315,6 +319,8 @@ export default async function OrderDetailPage({
           </div>
         </div>
       </section>
+
+      <RecordPaymentForm orderId={order.id} balanceDueCad={due} />
     </div>
   )
 }

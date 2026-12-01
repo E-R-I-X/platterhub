@@ -3,7 +3,9 @@
 import { redirect } from "next/navigation"
 import { revalidatePath } from "next/cache"
 import { requireUser } from "@/lib/auth"
-import { createOrder, updateOrder } from "@/lib/data/store"
+import { formatNaira, ngnToCad, type PaymentCurrency } from "@/lib/currency"
+import { formatMoney } from "@/lib/format"
+import { createOrder, recordPayment, updateOrder } from "@/lib/data/store"
 import type { MenuVariant, OrderInput, OrderType, PaymentStatus, OrderStatus } from "@/lib/types"
 
 function num(value: FormDataEntryValue | null): number {
@@ -115,5 +117,46 @@ export async function updateOrderAction(
   } catch (error) {
     if (error && typeof error === "object" && "digest" in error) throw error
     return { error: "Could not update order. Please try again." }
+  }
+}
+
+export type PaymentActionState = { error?: string }
+
+export async function recordPaymentAction(
+  orderId: string,
+  _prev: PaymentActionState,
+  formData: FormData
+): Promise<PaymentActionState> {
+  await requireUser()
+  try {
+    const currency = String(formData.get("currency") || "CAD").toUpperCase() as PaymentCurrency
+    const amount = num(formData.get("amount"))
+    const ngnPerCad = Math.max(1, num(formData.get("ngn_per_cad")) || 1150)
+
+    if (amount <= 0) return { error: "Enter a payment amount greater than zero." }
+    if (currency !== "CAD" && currency !== "NGN") {
+      return { error: "Choose CAD or Naira." }
+    }
+
+    const amountCad = currency === "CAD" ? amount : ngnToCad(amount, ngnPerCad)
+    if (amountCad <= 0) return { error: "Converted amount must be greater than zero." }
+
+    const noteLine =
+      currency === "NGN"
+        ? `Payment received: ${formatNaira(amount)} (≈ ${formatMoney(amountCad)} at ₦${ngnPerCad}/CAD).`
+        : `Payment received: ${formatMoney(amountCad)} CAD.`
+
+    const order = await recordPayment(orderId, { amountCad, noteLine })
+    if (!order) return { error: "Order not found." }
+
+    revalidatePath("/")
+    revalidatePath("/dashboard")
+    revalidatePath("/orders")
+    revalidatePath("/finance")
+    revalidatePath(`/orders/${order.id}`)
+    redirect(`/orders/${order.id}`)
+  } catch (error) {
+    if (error && typeof error === "object" && "digest" in error) throw error
+    return { error: "Could not record payment. Please try again." }
   }
 }

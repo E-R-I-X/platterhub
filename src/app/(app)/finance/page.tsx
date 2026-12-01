@@ -84,7 +84,7 @@ export default async function FinancePage({
           </p>
         </div>
         <Link
-          href="/orders?payment=partial"
+          href="/orders?payment=unpaid"
           className="surface-card interactive-lift p-5 sm:p-6"
         >
           <div className="mb-4 flex size-11 items-center justify-center rounded-2xl bg-olive-soft text-olive">
@@ -98,7 +98,10 @@ export default async function FinancePage({
             Total of total price minus amount paid.
           </p>
         </Link>
-        <div className="surface-card interactive-lift p-5 sm:p-6">
+        <Link
+          href="/orders?payment=unpaid"
+          className="surface-card interactive-lift p-5 sm:p-6"
+        >
           <div className="mb-4 flex size-11 items-center justify-center rounded-2xl bg-olive-soft text-olive">
             <Receipt className="size-5" />
           </div>
@@ -107,9 +110,9 @@ export default async function FinancePage({
             {summary.withBalances.length}
           </p>
           <p className="mt-3 text-xs text-muted-foreground">
-            Orders where outstanding is greater than zero.
+            Open unpaid orders list.
           </p>
-        </div>
+        </Link>
       </div>
 
       <section className="surface-card mb-6 p-5 sm:p-6">

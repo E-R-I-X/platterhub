@@ -10,13 +10,16 @@ import { ProfileMenu } from "@/components/layout/profile-menu"
 import { ScrollToTop } from "@/components/layout/scroll-to-top"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import type { AppNotification } from "@/lib/types"
 
 export function AppShell({
   children,
   userName,
+  notifications = [],
 }: {
   children: React.ReactNode
   userName: string
+  notifications?: AppNotification[]
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
@@ -86,7 +89,7 @@ export function AppShell({
               >
                 <Plus className="size-4" />
               </Button>
-              <NotificationsButton />
+              <NotificationsButton initialItems={notifications} />
               <ProfileMenu userName={userName} />
             </div>
           </div>

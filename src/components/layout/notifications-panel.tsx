@@ -2,49 +2,23 @@
 
 import Link from "next/link"
 import { Bell, CheckCheck } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Overlay, OverlayHeader } from "@/components/ui/overlay"
 import { cn } from "@/lib/utils"
+import type { AppNotification } from "@/lib/types"
 
-export type AppNotification = {
-  id: string
-  title: string
-  body: string
-  href?: string
-  read: boolean
-  createdAt: string
-}
-
-const DEFAULT_NOTIFICATIONS: AppNotification[] = [
-  {
-    id: "n1",
-    title: "Balance due reminder",
-    body: "ORD-1065 still has an outstanding balance.",
-    href: "/orders/ord-7",
-    read: false,
-    createdAt: "Just now",
-  },
-  {
-    id: "n2",
-    title: "Upcoming catering event",
-    body: "Greenwood School event is scheduled for Nov 28.",
-    href: "/orders/ord-5",
-    read: false,
-    createdAt: "2h ago",
-  },
-  {
-    id: "n3",
-    title: "Order confirmed",
-    body: "ORD-1068 was marked paid.",
-    href: "/orders/ord-8",
-    read: true,
-    createdAt: "Yesterday",
-  },
-]
-
-export function NotificationsButton() {
+export function NotificationsButton({
+  initialItems = [],
+}: {
+  initialItems?: AppNotification[]
+}) {
   const [open, setOpen] = useState(false)
-  const [items, setItems] = useState<AppNotification[]>(DEFAULT_NOTIFICATIONS)
+  const [items, setItems] = useState<AppNotification[]>(initialItems)
+
+  useEffect(() => {
+    setItems(initialItems)
+  }, [initialItems])
+
   const unread = items.filter((n) => !n.read).length
 
   return (
@@ -59,7 +33,7 @@ export function NotificationsButton() {
         <Bell className="size-5" />
         {unread > 0 ? (
           <span className="absolute top-1.5 right-1.5 flex size-4 items-center justify-center rounded-full bg-olive text-[10px] font-bold text-on-olive ring-2 ring-card">
-            {unread}
+            {unread > 9 ? "9+" : unread}
           </span>
         ) : null}
       </button>
@@ -73,7 +47,7 @@ export function NotificationsButton() {
       >
         <OverlayHeader
           title="Notifications"
-          description="Order and payment updates"
+          description="Balances due and upcoming orders"
           onClose={() => setOpen(false)}
         />
         <div className="flex shrink-0 items-center justify-end px-4 py-2">
@@ -91,7 +65,7 @@ export function NotificationsButton() {
         <div className="min-h-[12rem] flex-1 overflow-y-auto overscroll-contain">
           {items.length === 0 ? (
             <p className="px-4 py-10 text-center text-sm text-muted-foreground">
-              No notifications
+              No notifications — you&apos;re caught up.
             </p>
           ) : (
             items.map((n) => (
@@ -134,11 +108,11 @@ export function NotificationsButton() {
         </div>
         <div className="shrink-0 border-t border-border px-4 py-3 text-center">
           <Link
-            href="/settings#notifications"
+            href="/orders?payment=unpaid"
             className="text-xs font-medium text-olive hover:underline"
             onClick={() => setOpen(false)}
           >
-            Notification settings
+            View unpaid orders
           </Link>
         </div>
       </Overlay>

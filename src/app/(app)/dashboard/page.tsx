@@ -51,20 +51,23 @@ export default async function DashboardPage() {
           icon={<CalendarDays className="size-5" />}
           label="Upcoming Orders"
           value={String(stats.upcomingCount)}
-          hint="Next 7 days"
+          hint="Next 7 days — open filtered list"
           accent
+          href="/orders?schedule=upcoming"
         />
         <StatCard
           icon={<Wallet className="size-5" />}
           label="Outstanding Balance"
           value={formatMoney(stats.outstandingBalance)}
-          trend={{ label: "Balances due across open orders", positive: false }}
+          trend={{ label: "View unpaid orders", positive: false }}
+          href="/orders?payment=unpaid"
         />
         <StatCard
           icon={<TrendingUp className="size-5" />}
           label="Revenue This Month"
           value={formatMoney(stats.revenueThisMonth)}
-          trend={{ label: "From paid & partial payments", positive: true }}
+          trend={{ label: "Open finance overview", positive: true }}
+          href="/finance"
         />
       </div>
 

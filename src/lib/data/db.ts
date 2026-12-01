@@ -1,6 +1,7 @@
 import "server-only"
 import { randomUUID } from "crypto"
 import { createAdminClient } from "@/lib/supabase/admin"
+import { balanceDue } from "@/lib/format"
 import type {
   Customer,
   MenuCategory,
@@ -179,7 +180,11 @@ function applyFilters(orders: Order[], filters: OrderFilters): Order[] {
     result = result.filter((o) => o.order_type === filters.type)
   }
   if (filters.payment && filters.payment !== "all") {
-    result = result.filter((o) => o.payment_status === filters.payment)
+    if (filters.payment === "unpaid") {
+      result = result.filter((o) => balanceDue(o.total_price, o.amount_paid) > 0)
+    } else {
+      result = result.filter((o) => o.payment_status === filters.payment)
+    }
   }
   if (filters.status && filters.status !== "all") {
     result = result.filter((o) => o.status === filters.status)
@@ -462,4 +467,27 @@ export async function dbHasSeedData(): Promise<boolean> {
     .select("id", { count: "exact", head: true })
   if (error) throw error
   return (count ?? 0) > 0
+}
+
+export async function dbRecordPayment(
+  id: string,
+  amountPaidCad: number,
+  paymentStatus: Order["payment_status"],
+  notes: string | null
+): Promise<Order | null> {
+  const existing = await dbGetOrderById(id)
+  if (!existing) return null
+
+  const { error } = await client()
+    .from("orders")
+    .update({
+      amount_paid: amountPaidCad,
+      payment_status: paymentStatus,
+      notes,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", existing.id)
+  if (error) throw error
+
+  return dbGetOrderById(existing.id)
 }
