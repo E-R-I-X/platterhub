@@ -2,12 +2,26 @@ import "server-only"
 import { randomUUID } from "crypto"
 import { connection } from "next/server"
 import {
+  dbCreateOrder,
+  dbGetOrderById,
+  dbListCategories,
+  dbListCustomers,
+  dbListMenuItems,
+  dbListOrders,
+  dbRecordPayment,
+  dbUpdateOrder,
+} from "@/lib/data/db"
+import { ensureSupabaseSeeded } from "@/lib/data/ensure-seed"
+import {
   seedCategories,
   seedCustomers,
   seedMenuItems,
   seedOrders,
 } from "@/lib/data/seed"
+import { canUseSupabaseData } from "@/lib/supabase/admin"
+import { balanceDue, formatMoney, formatRelativeTime, isUnpaidOrder } from "@/lib/format"
 import type {
+  AppNotification,
   Customer,
   MenuCategory,
   MenuItem,
@@ -15,10 +29,22 @@ import type {
   OrderFilters,
   OrderInput,
   OrderLineItem,
+  PaymentStatus,
 } from "@/lib/types"
 
 async function ready() {
   await connection()
+}
+
+async function shouldUseSupabase(): Promise<boolean> {
+  if (!canUseSupabaseData()) return false
+  try {
+    await ensureSupabaseSeeded()
+    return true
+  } catch (error) {
+    console.error("[platter-hub] Supabase data unavailable, using in-memory seed:", error)
+    return false
+  }
 }
 
 type StoreShape = {
@@ -39,7 +65,7 @@ function createStore(): StoreShape {
     menuItems: structuredClone(seedMenuItems),
     customers: structuredClone(seedCustomers),
     orders: structuredClone(seedOrders),
-    nextOrderSeq: 1070,
+    nextOrderSeq: 2051,
   }
 }
 
@@ -60,11 +86,13 @@ function withCustomer(order: Order): Order {
 
 export async function listCategories(): Promise<MenuCategory[]> {
   await ready()
+  if (await shouldUseSupabase()) return dbListCategories()
   return getStore().categories.slice().sort((a, b) => a.sort_order - b.sort_order)
 }
 
 export async function listMenuItems(): Promise<MenuItem[]> {
   await ready()
+  if (await shouldUseSupabase()) return dbListMenuItems()
   return getStore()
     .menuItems.slice()
     .filter((item) => item.is_active)
@@ -73,23 +101,24 @@ export async function listMenuItems(): Promise<MenuItem[]> {
 
 export async function listCustomers(): Promise<Customer[]> {
   await ready()
-  const store = getStore()
-  return store.customers
-    .slice()
+  if (await shouldUseSupabase()) return dbListCustomers()
+  return getStore()
+    .customers.slice()
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
 export async function getCustomerStats() {
   await ready()
-  const store = getStore()
-  return store.customers.map((customer) => {
-    const orders = store.orders.filter((o) => o.customer_id === customer.id)
-    const lastOrder = orders
+  const customers = await listCustomers()
+  const orders = await listOrders()
+  return customers.map((customer) => {
+    const customerOrders = orders.filter((o) => o.customer_id === customer.id)
+    const lastOrder = customerOrders
       .slice()
       .sort((a, b) => b.event_date.localeCompare(a.event_date))[0]
     return {
       ...customer,
-      order_count: orders.length,
+      order_count: customerOrders.length,
       last_order_date: lastOrder?.event_date ?? null,
     }
   })
@@ -97,14 +126,19 @@ export async function getCustomerStats() {
 
 export async function listOrders(filters: OrderFilters = {}): Promise<Order[]> {
   await ready()
-  const store = getStore()
-  let orders = store.orders.map(withCustomer)
+  if (await shouldUseSupabase()) return dbListOrders(filters)
+
+  let orders = getStore().orders.map(withCustomer)
 
   if (filters.type && filters.type !== "all") {
     orders = orders.filter((o) => o.order_type === filters.type)
   }
   if (filters.payment && filters.payment !== "all") {
-    orders = orders.filter((o) => o.payment_status === filters.payment)
+    if (filters.payment === "unpaid") {
+      orders = orders.filter(isUnpaidOrder)
+    } else {
+      orders = orders.filter((o) => o.payment_status === filters.payment)
+    }
   }
   if (filters.status && filters.status !== "all") {
     orders = orders.filter((o) => o.status === filters.status)
@@ -151,6 +185,7 @@ export async function listOrders(filters: OrderFilters = {}): Promise<Order[]> {
 
 export async function getOrderById(id: string): Promise<Order | null> {
   await ready()
+  if (await shouldUseSupabase()) return dbGetOrderById(id)
   const order = getStore().orders.find((o) => o.id === id || o.order_number === id)
   return order ? withCustomer(order) : null
 }
@@ -181,15 +216,18 @@ export async function getDashboardStats() {
       o.event_date <= in7Str &&
       o.status !== "cancelled"
   )
-  const outstanding = orders
-    .filter((o) => o.payment_status === "pending" || o.payment_status === "partial")
-    .reduce((sum, o) => sum + Math.max(0, o.total_price - o.amount_paid), 0)
+  const unpaidOrders = orders.filter(isUnpaidOrder)
+  const outstanding = unpaidOrders.reduce(
+    (sum, o) => sum + balanceDue(o.total_price, o.amount_paid),
+    0
+  )
   const revenueThisMonth = orders
     .filter((o) => o.event_date >= monthStart && o.payment_status !== "failed")
     .reduce((sum, o) => sum + o.amount_paid, 0)
 
   return {
     upcomingCount: upcoming.length,
+    unpaidCount: unpaidOrders.length,
     outstandingBalance: outstanding,
     revenueThisMonth,
     upcomingOrders: upcoming.slice(0, 6),
@@ -232,8 +270,11 @@ export async function getFinanceSummary(from?: string, to?: string) {
   if (to) orders = orders.filter((o) => o.event_date <= to)
 
   const totalRevenue = orders.reduce((sum, o) => sum + o.amount_paid, 0)
-  const outstandingBalance = orders.reduce(
-    (sum, o) => sum + Math.max(0, o.total_price - o.amount_paid),
+  const withBalances = orders
+    .filter(isUnpaidOrder)
+    .sort((a, b) => b.event_date.localeCompare(a.event_date))
+  const outstandingBalance = withBalances.reduce(
+    (sum, o) => sum + balanceDue(o.total_price, o.amount_paid),
     0
   )
 
@@ -245,10 +286,6 @@ export async function getFinanceSummary(from?: string, to?: string) {
       .filter((o) => o.order_type === "event_catering")
       .reduce((sum, o) => sum + o.amount_paid, 0),
   }
-
-  const withBalances = orders
-    .filter((o) => o.total_price - o.amount_paid > 0)
-    .sort((a, b) => b.event_date.localeCompare(a.event_date))
 
   return {
     totalRevenue,
@@ -295,6 +332,8 @@ function upsertCustomerFromOrder(input: OrderInput): string {
 
 export async function createOrder(input: OrderInput): Promise<Order> {
   await ready()
+  if (await shouldUseSupabase()) return dbCreateOrder(input)
+
   const store = getStore()
   const now = new Date().toISOString()
   const id = randomUUID()
@@ -321,6 +360,8 @@ export async function createOrder(input: OrderInput): Promise<Order> {
 
 export async function updateOrder(id: string, input: OrderInput): Promise<Order | null> {
   await ready()
+  if (await shouldUseSupabase()) return dbUpdateOrder(id, input)
+
   const store = getStore()
   const index = store.orders.findIndex((o) => o.id === id)
   if (index < 0) return null
@@ -345,4 +386,104 @@ export async function updateOrder(id: string, input: OrderInput): Promise<Order 
   }
   store.orders[index] = updated
   return withCustomer(updated)
+}
+
+export async function recordPayment(
+  id: string,
+  {
+    amountCad,
+    noteLine,
+  }: {
+    amountCad: number
+    noteLine?: string | null
+  }
+): Promise<Order | null> {
+  await ready()
+  const existing = await getOrderById(id)
+  if (!existing) return null
+
+  const nextPaid = Math.min(
+    existing.total_price,
+    Math.max(0, existing.amount_paid + Math.max(0, amountCad))
+  )
+  const paymentStatus: PaymentStatus =
+    nextPaid <= 0
+      ? "pending"
+      : nextPaid + 0.009 >= existing.total_price
+        ? "paid"
+        : "partial"
+
+  const notes = noteLine
+    ? [existing.notes, noteLine].filter(Boolean).join("\n")
+    : existing.notes
+
+  if (await shouldUseSupabase()) {
+    return dbRecordPayment(existing.id, nextPaid, paymentStatus, notes)
+  }
+
+  const store = getStore()
+  const index = store.orders.findIndex((o) => o.id === existing.id)
+  if (index < 0) return null
+  store.orders[index] = {
+    ...store.orders[index],
+    amount_paid: nextPaid,
+    payment_status: paymentStatus,
+    notes,
+    updated_at: new Date().toISOString(),
+  }
+  return withCustomer(store.orders[index])
+}
+
+export async function getAppNotifications(limit = 12): Promise<AppNotification[]> {
+  await ready()
+  const orders = await listOrders()
+  const today = new Date().toISOString().slice(0, 10)
+  const in7 = new Date()
+  in7.setDate(in7.getDate() + 7)
+  const in7Str = in7.toISOString().slice(0, 10)
+  const items: AppNotification[] = []
+
+  const unpaid = orders
+    .filter(isUnpaidOrder)
+    .sort((a, b) => balanceDue(b.total_price, b.amount_paid) - balanceDue(a.total_price, a.amount_paid))
+    .slice(0, 6)
+
+  for (const order of unpaid) {
+    const due = balanceDue(order.total_price, order.amount_paid)
+    items.push({
+      id: `balance-${order.id}`,
+      title: "Balance due",
+      body:
+        due > 0
+          ? `${order.order_number} · ${order.customer_name} still owes ${formatMoney(due)}.`
+          : `${order.order_number} · ${order.customer_name} payment is ${order.payment_status}.`,
+      href: `/orders/${order.id}`,
+      read: false,
+      createdAt: formatRelativeTime(order.updated_at) || "Recently",
+    })
+  }
+
+  const upcoming = orders
+    .filter(
+      (o) =>
+        o.event_date >= today &&
+        o.event_date <= in7Str &&
+        o.status !== "cancelled" &&
+        o.status !== "completed"
+    )
+    .sort((a, b) => a.event_date.localeCompare(b.event_date))
+    .slice(0, 6)
+
+  for (const order of upcoming) {
+    items.push({
+      id: `upcoming-${order.id}`,
+      title: order.order_type === "event_catering" ? "Upcoming catering event" : "Upcoming delivery",
+      body: `${order.customer_name} · ${order.event_date}${order.event_time ? ` · ${order.event_time}` : ""}`,
+      href: `/orders/${order.id}`,
+      read: false,
+      createdAt: formatRelativeTime(`${order.event_date}T12:00:00.000Z`) || order.event_date,
+    })
+  }
+
+  return items.slice(0, limit)
 }

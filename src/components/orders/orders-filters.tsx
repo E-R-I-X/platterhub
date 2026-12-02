@@ -196,6 +196,7 @@ export function OrdersFilters() {
                   onChange={(e) => setDraft({ ...draft, payment: e.target.value })}
                 >
                   <option value="all">All</option>
+                  <option value="unpaid">Unpaid (balance due)</option>
                   <option value="paid">Paid</option>
                   <option value="partial">Partial</option>
                   <option value="pending">Pending</option>

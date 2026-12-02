@@ -3,7 +3,9 @@
 import { redirect } from "next/navigation"
 import { revalidatePath } from "next/cache"
 import { requireUser } from "@/lib/auth"
-import { createOrder, updateOrder } from "@/lib/data/store"
+import { formatNaira, ngnToCad, type PaymentCurrency } from "@/lib/currency"
+import { formatMoney } from "@/lib/format"
+import { createOrder, recordPayment, updateOrder } from "@/lib/data/store"
 import type { MenuVariant, OrderInput, OrderType, PaymentStatus, OrderStatus } from "@/lib/types"
 
 function num(value: FormDataEntryValue | null): number {
@@ -45,8 +47,23 @@ function formToInput(formData: FormData): OrderInput {
   const deliveryFee = orderType === "food_delivery" ? num(formData.get("delivery_fee")) : 0
   const stylingFee = orderType === "event_catering" ? num(formData.get("styling_fee")) : 0
   const totalPrice = productFee + deliveryFee + stylingFee
-  const amountPaid = num(formData.get("amount_paid"))
+  const paymentCurrency = String(formData.get("payment_currency") || "CAD").toUpperCase() as PaymentCurrency
+  const ngnPerCad = Math.max(1, num(formData.get("payment_ngn_rate")) || 1150)
+  const rawAmountPaid = num(formData.get("amount_paid"))
   const paymentStatus = String(formData.get("payment_status") || "pending") as PaymentStatus
+  let amountPaid =
+    paymentCurrency === "NGN" ? ngnToCad(rawAmountPaid, ngnPerCad) : rawAmountPaid
+  if (paymentStatus === "paid" && amountPaid === 0 && totalPrice > 0) {
+    amountPaid = totalPrice
+  }
+  const baseNotes = String(formData.get("notes") || "") || null
+  const currencyNote =
+    paymentCurrency === "NGN" && rawAmountPaid > 0
+      ? `Payment recorded in Naira: ${formatNaira(rawAmountPaid)} (≈ ${formatMoney(amountPaid)} at ₦${ngnPerCad}/CAD).`
+      : null
+  const notes = currencyNote
+    ? [baseNotes, currencyNote].filter(Boolean).join("\n")
+    : baseNotes
 
   return {
     order_type: orderType,
@@ -71,7 +88,7 @@ function formToInput(formData: FormData): OrderInput {
     amount_paid: amountPaid,
     payment_status: paymentStatus,
     status: (String(formData.get("status") || "pending") as OrderStatus) || "pending",
-    notes: String(formData.get("notes") || "") || null,
+    notes,
     line_items: lineItems,
   }
 }
@@ -115,5 +132,51 @@ export async function updateOrderAction(
   } catch (error) {
     if (error && typeof error === "object" && "digest" in error) throw error
     return { error: "Could not update order. Please try again." }
+  }
+}
+
+export type PaymentActionState = {
+  error?: string
+  ok?: boolean
+  message?: string
+  timestamp?: number
+}
+
+export async function recordPaymentAction(
+  orderId: string,
+  _prev: PaymentActionState,
+  formData: FormData
+): Promise<PaymentActionState> {
+  await requireUser()
+  try {
+    const currency = String(formData.get("currency") || "CAD").toUpperCase() as PaymentCurrency
+    const amount = num(formData.get("amount"))
+    const ngnPerCad = Math.max(1, num(formData.get("ngn_per_cad")) || 1150)
+
+    if (amount <= 0) return { error: "Enter a payment amount greater than zero." }
+    if (currency !== "CAD" && currency !== "NGN") {
+      return { error: "Choose CAD or Naira." }
+    }
+
+    const amountCad = currency === "CAD" ? amount : ngnToCad(amount, ngnPerCad)
+    if (amountCad <= 0) return { error: "Converted amount must be greater than zero." }
+
+    const noteLine =
+      currency === "NGN"
+        ? `Payment received: ${formatNaira(amount)} (≈ ${formatMoney(amountCad)} at ₦${ngnPerCad}/CAD).`
+        : `Payment received: ${formatMoney(amountCad)} CAD.`
+
+    const order = await recordPayment(orderId, { amountCad, noteLine })
+    if (!order) return { error: "Order not found." }
+
+    revalidatePath("/")
+    revalidatePath("/dashboard")
+    revalidatePath("/orders")
+    revalidatePath("/finance")
+    revalidatePath(`/orders/${order.id}`)
+    return { ok: true, message: noteLine, timestamp: Date.now() }
+  } catch (error) {
+    if (error && typeof error === "object" && "digest" in error) throw error
+    return { error: "Could not record payment. Please try again." }
   }
 }

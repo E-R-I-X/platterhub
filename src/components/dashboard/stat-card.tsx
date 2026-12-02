@@ -1,3 +1,4 @@
+import Link from "next/link"
 import { cn } from "@/lib/utils"
 
 export function StatCard({
@@ -7,6 +8,7 @@ export function StatCard({
   hint,
   trend,
   accent = false,
+  href,
   className,
 }: {
   icon: React.ReactNode
@@ -15,18 +17,11 @@ export function StatCard({
   hint?: string
   trend?: { label: string; positive?: boolean }
   accent?: boolean
+  href?: string
   className?: string
 }) {
-  return (
-    <div
-      className={cn(
-        "relative overflow-hidden rounded-[1.35rem] border p-5 sm:p-6",
-        accent
-          ? "border-olive/30 bg-gradient-to-br from-olive to-olive-dark text-on-olive shadow-[0_18px_40px_-24px_rgba(85,107,47,0.8)]"
-          : "surface-card",
-        className
-      )}
-    >
+  const content = (
+    <>
       {!accent ? (
         <div className="absolute top-0 left-0 h-full w-1 bg-olive/70" />
       ) : (
@@ -75,6 +70,25 @@ export function StatCard({
           {hint}
         </p>
       ) : null}
-    </div>
+    </>
   )
+
+  const shellClass = cn(
+    "relative overflow-hidden rounded-[1.35rem] border p-5 sm:p-6",
+    accent
+      ? "border-olive/30 bg-gradient-to-br from-olive to-olive-dark text-on-olive shadow-[0_18px_40px_-24px_rgba(85,107,47,0.8)]"
+      : "surface-card",
+    href && "transition-transform hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none",
+    className
+  )
+
+  if (href) {
+    return (
+      <Link href={href} className={shellClass}>
+        {content}
+      </Link>
+    )
+  }
+
+  return <div className={shellClass}>{content}</div>
 }

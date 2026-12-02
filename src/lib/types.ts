@@ -77,17 +77,27 @@ export interface Order {
 }
 
 export type ScheduleFilter = "all" | "upcoming" | "completed"
+export type PaymentFilter = PaymentStatus | "unpaid" | "all"
 
 export interface OrderFilters {
   q?: string
   customer?: string
   address?: string
   type?: OrderType | "all"
-  payment?: PaymentStatus | "all"
+  payment?: PaymentFilter
   status?: OrderStatus | "all"
   schedule?: ScheduleFilter
   from?: string
   to?: string
+}
+
+export interface AppNotification {
+  id: string
+  title: string
+  body: string
+  href?: string
+  read: boolean
+  createdAt: string
 }
 
 export type OrderInput = Omit<

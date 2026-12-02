@@ -3,15 +3,16 @@ import { MoreVertical, Plus } from "lucide-react"
 import { Suspense } from "react"
 import { SectionHero } from "@/components/layout/section-hero"
 import { OrdersFilters } from "@/components/orders/orders-filters"
+import { QuickPayButton } from "@/components/orders/quick-pay-button"
 import { Pagination } from "@/components/shared/pagination"
 import { OrderTypeBadge, PaymentBadge } from "@/components/shared/status-badge"
 import { Button } from "@/components/ui/button"
 import { listOrders } from "@/lib/data/store"
-import { formatDate, formatMoney } from "@/lib/format"
+import { balanceDue, formatDate, formatMoney, isUnpaidOrder } from "@/lib/format"
 import type {
   OrderStatus,
   OrderType,
-  PaymentStatus,
+  PaymentFilter,
   ScheduleFilter,
 } from "@/lib/types"
 
@@ -31,9 +32,7 @@ export default async function OrdersPage({
   const type = (typeof params.type === "string" ? params.type : "all") as
     | OrderType
     | "all"
-  const payment = (typeof params.payment === "string" ? params.payment : "all") as
-    | PaymentStatus
-    | "all"
+  const payment = (typeof params.payment === "string" ? params.payment : "all") as PaymentFilter
   const status = (typeof params.status === "string" ? params.status : "all") as
     | OrderStatus
     | "all"
@@ -89,6 +88,29 @@ export default async function OrdersPage({
         <OrdersFilters />
       </Suspense>
 
+      {payment === "unpaid" ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-olive/25 bg-olive-soft/45 px-4 py-3 text-sm">
+          <p className="text-foreground">
+            Showing <strong className="font-semibold">{orders.length}</strong> unpaid{" "}
+            {orders.length === 1 ? "order" : "orders"} · Total balance due{" "}
+            <strong className="font-semibold text-olive">
+              {formatMoney(
+                orders.reduce(
+                  (sum, o) => sum + balanceDue(o.total_price, o.amount_paid),
+                  0
+                )
+              )}
+            </strong>
+          </p>
+          <Link
+            href="/orders"
+            className="text-xs font-medium text-olive underline-offset-2 hover:underline"
+          >
+            Show all orders
+          </Link>
+        </div>
+      ) : null}
+
       <div className="surface-card overflow-hidden">
         <div className="hidden lg:block">
           <table className="w-full text-sm">
@@ -104,44 +126,65 @@ export default async function OrdersPage({
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {pageItems.map((order) => (
-                <tr
-                  key={order.id}
-                  className="transition-colors duration-200 hover:bg-olive-soft/35"
-                >
-                  <td className="px-5 py-4">
-                    <Link href={`/orders/${order.id}`} className="block">
-                      <p className="font-medium">{formatDate(order.event_date)}</p>
+              {pageItems.map((order) => {
+                const due = balanceDue(order.total_price, order.amount_paid)
+                const unpaid = isUnpaidOrder(order)
+                return (
+                  <tr
+                    key={order.id}
+                    className="transition-colors duration-200 hover:bg-olive-soft/35"
+                  >
+                    <td className="px-5 py-4">
+                      <Link href={`/orders/${order.id}`} className="block">
+                        <p className="font-medium">{formatDate(order.event_date)}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {order.event_time || formatDate(order.event_date, "EEEE")}
+                        </p>
+                      </Link>
+                    </td>
+                    <td className="px-5 py-4">
+                      <p className="font-medium">{order.customer_name}</p>
                       <p className="text-xs text-muted-foreground">
-                        {order.event_time || formatDate(order.event_date, "EEEE")}
+                        {order.notes || order.theme || order.order_number}
                       </p>
-                    </Link>
-                  </td>
-                  <td className="px-5 py-4">
-                    <p className="font-medium">{order.customer_name}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {order.notes || order.theme || order.order_number}
-                    </p>
-                  </td>
-                  <td className="px-5 py-4">
-                    <OrderTypeBadge type={order.order_type} />
-                  </td>
-                  <td className="px-5 py-4 font-medium">{formatMoney(order.total_price)}</td>
-                  <td className="px-5 py-4">
-                    <PaymentBadge status={order.payment_status} />
-                  </td>
-                  <td className="px-5 py-4 capitalize text-muted-foreground">{order.status}</td>
-                  <td className="px-5 py-4 text-right">
-                    <Link
-                      href={`/orders/${order.id}`}
-                      className="inline-flex rounded-lg p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      aria-label="Open order"
-                    >
-                      <MoreVertical className="size-4" />
-                    </Link>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="px-5 py-4">
+                      <OrderTypeBadge type={order.order_type} />
+                    </td>
+                    <td className="px-5 py-4">
+                      <p className="font-medium">{formatMoney(order.total_price)}</p>
+                      {unpaid && due > 0 ? (
+                        <p className="text-xs font-medium text-olive">
+                          Due {formatMoney(due)}
+                        </p>
+                      ) : null}
+                    </td>
+                    <td className="px-5 py-4">
+                      <PaymentBadge status={order.payment_status} />
+                    </td>
+                    <td className="px-5 py-4 capitalize text-muted-foreground">{order.status}</td>
+                    <td className="px-5 py-4 text-right">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {unpaid && due > 0 ? (
+                          <QuickPayButton
+                            orderId={order.id}
+                            orderNumber={order.order_number}
+                            customerName={order.customer_name}
+                            balanceDueCad={due}
+                          />
+                        ) : null}
+                        <Link
+                          href={`/orders/${order.id}`}
+                          className="inline-flex rounded-lg p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                          aria-label="Open order"
+                        >
+                          <MoreVertical className="size-4" />
+                        </Link>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
               {pageItems.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-5 py-12 text-center text-muted-foreground">
@@ -154,27 +197,49 @@ export default async function OrdersPage({
         </div>
 
         <div className="divide-y divide-border lg:hidden">
-          {pageItems.map((order) => (
-            <Link
-              key={order.id}
-              href={`/orders/${order.id}`}
-              className="block space-y-3 px-4 py-4 transition-colors duration-200 hover:bg-olive-soft/35"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="font-semibold">{order.customer_name}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {formatDate(order.event_date)} · {order.order_number}
-                  </p>
+          {pageItems.map((order) => {
+            const due = balanceDue(order.total_price, order.amount_paid)
+            const unpaid = isUnpaidOrder(order)
+            return (
+              <div
+                key={order.id}
+                className="space-y-3 px-4 py-4 transition-colors duration-200 hover:bg-olive-soft/35"
+              >
+                <Link href={`/orders/${order.id}`} className="block space-y-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="font-semibold">{order.customer_name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {formatDate(order.event_date)} · {order.order_number}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-semibold text-olive">{formatMoney(order.total_price)}</p>
+                      {unpaid && due > 0 ? (
+                        <p className="text-xs font-medium text-muted-foreground">
+                          Due {formatMoney(due)}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                </Link>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    <OrderTypeBadge type={order.order_type} />
+                    <PaymentBadge status={order.payment_status} />
+                  </div>
+                  {unpaid && due > 0 ? (
+                    <QuickPayButton
+                      orderId={order.id}
+                      orderNumber={order.order_number}
+                      customerName={order.customer_name}
+                      balanceDueCad={due}
+                    />
+                  ) : null}
                 </div>
-                <p className="font-semibold text-olive">{formatMoney(order.total_price)}</p>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <OrderTypeBadge type={order.order_type} />
-                <PaymentBadge status={order.payment_status} />
-              </div>
-            </Link>
-          ))}
+            )
+          })}
           {pageItems.length === 0 ? (
             <p className="px-4 py-10 text-center text-sm text-muted-foreground">
               No orders match your filters.

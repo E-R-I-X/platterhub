@@ -1,5 +1,5 @@
 import Link from "next/link"
-import { ArrowUpRight, CalendarDays, Plus, TrendingUp, Wallet } from "lucide-react"
+import { ArrowUpRight, CalendarDays, Plus, Receipt, TrendingUp, Wallet } from "lucide-react"
 import { StatCard } from "@/components/dashboard/stat-card"
 import { OrderTypeBadge, PaymentBadge } from "@/components/shared/status-badge"
 import { Button } from "@/components/ui/button"
@@ -46,25 +46,35 @@ export default async function DashboardPage() {
         </div>
       </section>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           icon={<CalendarDays className="size-5" />}
           label="Upcoming Orders"
           value={String(stats.upcomingCount)}
-          hint="Next 7 days"
+          hint="Next 7 days — open filtered list"
           accent
+          href="/orders?schedule=upcoming"
         />
         <StatCard
           icon={<Wallet className="size-5" />}
           label="Outstanding Balance"
           value={formatMoney(stats.outstandingBalance)}
-          trend={{ label: "Balances due across open orders", positive: false }}
+          trend={{ label: "View unpaid orders", positive: false }}
+          href="/orders?payment=unpaid"
+        />
+        <StatCard
+          icon={<Receipt className="size-5" />}
+          label="Unpaid Orders"
+          value={String(stats.unpaidCount)}
+          trend={{ label: "Filter unpaid orders", positive: false }}
+          href="/orders?payment=unpaid"
         />
         <StatCard
           icon={<TrendingUp className="size-5" />}
           label="Revenue This Month"
           value={formatMoney(stats.revenueThisMonth)}
-          trend={{ label: "From paid & partial payments", positive: true }}
+          trend={{ label: "Open finance overview", positive: true }}
+          href="/finance"
         />
       </div>
 

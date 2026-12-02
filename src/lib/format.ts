@@ -10,6 +10,20 @@ export function formatMoney(amount: number): string {
   }).format(amount || 0)
 }
 
+export function formatRelativeTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ""
+  const diffMs = date.getTime() - Date.now()
+  const abs = Math.abs(diffMs)
+  const minutes = Math.round(abs / 60000)
+  const hours = Math.round(abs / 3600000)
+  const days = Math.round(abs / 86400000)
+  const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" })
+  if (minutes < 60) return rtf.format(Math.sign(diffMs) * Math.max(minutes, 1), "minute")
+  if (hours < 48) return rtf.format(Math.sign(diffMs) * hours, "hour")
+  return rtf.format(Math.sign(diffMs) * days, "day")
+}
+
 export function formatDate(value: string | Date, pattern = "MMM d, yyyy"): string {
   const date = typeof value === "string" ? parseISO(value) : value
   if (!isValid(date)) return "—"
@@ -65,6 +79,21 @@ export function customerInitials(name: string): string {
 
 export function balanceDue(total: number, paid: number): number {
   return Math.max(0, (total || 0) - (paid || 0))
+}
+
+export function isUnpaidOrder(order: {
+  total_price: number
+  amount_paid: number
+  payment_status: PaymentStatus
+  status: OrderStatus
+}): boolean {
+  if (order.status === "cancelled") return false
+  if (balanceDue(order.total_price, order.amount_paid) > 0) return true
+  return (
+    order.payment_status === "pending" ||
+    order.payment_status === "partial" ||
+    order.payment_status === "failed"
+  )
 }
 
 export function pluralize(count: number, singular: string, plural = `${singular}s`): string {

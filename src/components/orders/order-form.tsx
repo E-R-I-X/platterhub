@@ -13,6 +13,13 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import {
+  cadToNgn,
+  DEFAULT_NGN_PER_CAD,
+  formatNaira,
+  ngnToCad,
+  type PaymentCurrency,
+} from "@/lib/currency"
 import { formatMoney, isPreferredDeliveryDay } from "@/lib/format"
 import type {
   MenuCategory,
@@ -103,6 +110,14 @@ export function OrderForm({
   const [items, setItems] = useState<DraftItem[]>(
     (order?.line_items ?? []).map((item, index) => toDraft(item, index))
   )
+  const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>(
+    (order?.payment_status as PaymentStatus) || "pending"
+  )
+  const [paymentCurrency, setPaymentCurrency] = useState<PaymentCurrency>("CAD")
+  const [ngnRate, setNgnRate] = useState(String(DEFAULT_NGN_PER_CAD))
+  const [amountPaid, setAmountPaid] = useState(String(order?.amount_paid ?? 0))
+
+  const ngnPerCad = Math.max(1, Number(ngnRate) || DEFAULT_NGN_PER_CAD)
 
   const deliveryFeeAmount = Number(deliveryFee) || 0
   const productFee = useMemo(
@@ -717,6 +732,9 @@ export function OrderForm({
       </div>
 
       <div className="surface-card p-5">
+        <input type="hidden" name="payment_currency" value={paymentCurrency} />
+        <input type="hidden" name="payment_ngn_rate" value={ngnPerCad} />
+
         <div className="grid gap-4 sm:grid-cols-3">
           <div>
             <Label htmlFor="payment_status">
@@ -725,7 +743,18 @@ export function OrderForm({
             <Select
               id="payment_status"
               name="payment_status"
-              defaultValue={(order?.payment_status as PaymentStatus) || "pending"}
+              value={paymentStatus}
+              onChange={(e) => {
+                const next = e.target.value as PaymentStatus
+                setPaymentStatus(next)
+                if (next === "paid" && total > 0) {
+                  setAmountPaid(
+                    paymentCurrency === "CAD"
+                      ? String(Math.round(total * 100) / 100)
+                      : String(cadToNgn(total, ngnPerCad))
+                  )
+                }
+              }}
               required
             >
               <option value="pending">Pending</option>
@@ -735,15 +764,73 @@ export function OrderForm({
             </Select>
           </div>
           <div>
-            <Label htmlFor="amount_paid">Amount paid (CAD)</Label>
+            <Label htmlFor="amount_paid">
+              Amount paid ({paymentCurrency === "CAD" ? "CAD" : "₦"})
+            </Label>
             <Input
               id="amount_paid"
               name="amount_paid"
               type="number"
               min="0"
-              step="0.01"
-              defaultValue={order?.amount_paid ?? 0}
+              step={paymentCurrency === "CAD" ? "0.01" : "1"}
+              value={amountPaid}
+              onChange={(e) => setAmountPaid(e.target.value)}
             />
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {(["CAD", "NGN"] as PaymentCurrency[]).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => {
+                    if (code === paymentCurrency) return
+                    const current = Number(amountPaid) || 0
+                    if (code === "NGN") {
+                      setAmountPaid(
+                        current > 0 ? String(cadToNgn(current, ngnPerCad)) : "0"
+                      )
+                    } else {
+                      setAmountPaid(
+                        current > 0
+                          ? String(
+                              Math.round(ngnToCad(current, ngnPerCad) * 100) / 100
+                            )
+                          : "0"
+                      )
+                    }
+                    setPaymentCurrency(code)
+                  }}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    paymentCurrency === code
+                      ? "border-olive bg-olive text-on-olive"
+                      : "border-border bg-canvas text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  {code === "CAD" ? "CAD ($)" : "Naira (₦)"}
+                </button>
+              ))}
+            </div>
+            {paymentCurrency === "NGN" ? (
+              <div className="mt-2 space-y-1.5">
+                <p className="text-xs text-muted-foreground">
+                  {formatNaira(Number(amountPaid) || 0)} ≈{" "}
+                  {formatMoney(ngnToCad(Number(amountPaid) || 0, ngnPerCad))}
+                </p>
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="payment_ngn_rate_input" className="text-xs whitespace-nowrap">
+                    ₦/CAD rate
+                  </Label>
+                  <Input
+                    id="payment_ngn_rate_input"
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={ngnRate}
+                    onChange={(e) => setNgnRate(e.target.value)}
+                    className="h-8 w-24 text-xs"
+                  />
+                </div>
+              </div>
+            ) : null}
           </div>
           <div>
             <Label htmlFor="status">Order status</Label>
