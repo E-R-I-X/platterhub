@@ -8,6 +8,7 @@ import {
   FinanceReportButton,
 } from "@/components/finance/finance-info"
 import { RevenueChart } from "@/components/finance/revenue-chart"
+import { QuickPayButton } from "@/components/orders/quick-pay-button"
 import { Pagination } from "@/components/shared/pagination"
 import { PaymentBadge, OrderTypeBadge } from "@/components/shared/status-badge"
 import { getFinanceSummary, getRevenueTrend } from "@/lib/data/store"
@@ -172,6 +173,7 @@ export default async function FinancePage({
                 <th className="px-5 py-3 font-medium">Amount paid</th>
                 <th className="px-5 py-3 font-medium">Balance due</th>
                 <th className="px-5 py-3 font-medium">Payment status</th>
+                <th className="px-5 py-3 text-right font-medium">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -200,12 +202,20 @@ export default async function FinancePage({
                     <td className="px-5 py-4">
                       <PaymentBadge status={order.payment_status} />
                     </td>
+                    <td className="px-5 py-4 text-right">
+                      <QuickPayButton
+                        orderId={order.id}
+                        orderNumber={order.order_number}
+                        customerName={order.customer_name}
+                        balanceDueCad={due}
+                      />
+                    </td>
                   </tr>
                 )
               })}
               {pageItems.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-5 py-10 text-center text-muted-foreground">
+                  <td colSpan={8} className="px-5 py-10 text-center text-muted-foreground">
                     No outstanding balances.
                   </td>
                 </tr>
@@ -218,12 +228,8 @@ export default async function FinancePage({
           {pageItems.map((order) => {
             const due = balanceDue(order.total_price, order.amount_paid)
             return (
-              <Link
-                key={order.id}
-                href={`/orders/${order.id}`}
-                className="block space-y-2 px-4 py-4"
-              >
-                <div className="flex justify-between gap-3">
+              <div key={order.id} className="space-y-2.5 px-4 py-4">
+                <Link href={`/orders/${order.id}`} className="flex justify-between gap-3">
                   <div>
                     <p className="font-semibold">{order.customer_name}</p>
                     <p className="text-xs text-muted-foreground">
@@ -231,12 +237,20 @@ export default async function FinancePage({
                     </p>
                   </div>
                   <p className="font-semibold text-olive">{formatMoney(due)}</p>
+                </Link>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    <OrderTypeBadge type={order.order_type} />
+                    <PaymentBadge status={order.payment_status} />
+                  </div>
+                  <QuickPayButton
+                    orderId={order.id}
+                    orderNumber={order.order_number}
+                    customerName={order.customer_name}
+                    balanceDueCad={due}
+                  />
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <OrderTypeBadge type={order.order_type} />
-                  <PaymentBadge status={order.payment_status} />
-                </div>
-              </Link>
+              </div>
             )
           })}
         </div>

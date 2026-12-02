@@ -1,11 +1,55 @@
 "use client"
 
 import Link from "next/link"
-import { Bell, CheckCheck } from "lucide-react"
-import { useEffect, useState } from "react"
+import { Bell, CheckCheck, Trash2 } from "lucide-react"
+import { useMemo, useState, useSyncExternalStore } from "react"
 import { Overlay, OverlayHeader } from "@/components/ui/overlay"
 import { cn } from "@/lib/utils"
 import type { AppNotification } from "@/lib/types"
+
+const READ_STORAGE_KEY = "platter-notifications-read"
+const DELETED_STORAGE_KEY = "platter-notifications-deleted"
+const STORAGE_CHANGE_EVENT = "platter-notifications-storage-change"
+
+function parseStoredIds(raw: string | null): string[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : []
+  } catch {
+    return []
+  }
+}
+
+function subscribeStorage(callback: () => void) {
+  window.addEventListener("storage", callback)
+  window.addEventListener(STORAGE_CHANGE_EVENT, callback)
+  return () => {
+    window.removeEventListener("storage", callback)
+    window.removeEventListener(STORAGE_CHANGE_EVENT, callback)
+  }
+}
+
+function getStorageSnapshot(key: string): string {
+  try {
+    return window.localStorage.getItem(key) ?? "[]"
+  } catch {
+    return "[]"
+  }
+}
+
+function getServerSnapshot(): string {
+  return "[]"
+}
+
+function writeStoredIds(key: string, ids: string[]) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(ids))
+    window.dispatchEvent(new Event(STORAGE_CHANGE_EVENT))
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function NotificationsButton({
   initialItems = [],
@@ -13,13 +57,49 @@ export function NotificationsButton({
   initialItems?: AppNotification[]
 }) {
   const [open, setOpen] = useState(false)
-  const [items, setItems] = useState<AppNotification[]>(initialItems)
+  const readRaw = useSyncExternalStore(
+    subscribeStorage,
+    () => getStorageSnapshot(READ_STORAGE_KEY),
+    getServerSnapshot
+  )
+  const deletedRaw = useSyncExternalStore(
+    subscribeStorage,
+    () => getStorageSnapshot(DELETED_STORAGE_KEY),
+    getServerSnapshot
+  )
 
-  useEffect(() => {
-    setItems(initialItems)
-  }, [initialItems])
+  const readIds = useMemo(() => parseStoredIds(readRaw), [readRaw])
+  const deletedIds = useMemo(() => parseStoredIds(deletedRaw), [deletedRaw])
 
-  const unread = items.filter((n) => !n.read).length
+  const visibleItems = useMemo(() => {
+    const deletedSet = new Set(deletedIds)
+    const readSet = new Set(readIds)
+    return initialItems
+      .filter((item) => !deletedSet.has(item.id))
+      .map((item) => ({ ...item, read: item.read || readSet.has(item.id) }))
+  }, [initialItems, readIds, deletedIds])
+
+  const unread = visibleItems.filter((n) => !n.read).length
+
+  function markRead(id: string) {
+    if (readIds.includes(id)) return
+    writeStoredIds(READ_STORAGE_KEY, [...readIds, id])
+  }
+
+  function markAllRead() {
+    const merged = Array.from(new Set([...readIds, ...visibleItems.map((n) => n.id)]))
+    writeStoredIds(READ_STORAGE_KEY, merged)
+  }
+
+  function deleteNotification(id: string) {
+    if (deletedIds.includes(id)) return
+    writeStoredIds(DELETED_STORAGE_KEY, [...deletedIds, id])
+  }
+
+  function clearAllNotifications() {
+    const merged = Array.from(new Set([...deletedIds, ...visibleItems.map((n) => n.id)]))
+    writeStoredIds(DELETED_STORAGE_KEY, merged)
+  }
 
   return (
     <>
@@ -50,42 +130,48 @@ export function NotificationsButton({
           description="Balances due and upcoming orders"
           onClose={() => setOpen(false)}
         />
-        <div className="flex shrink-0 items-center justify-end px-4 py-2">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-2">
           <button
             type="button"
-            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            onClick={() =>
-              setItems((prev) => prev.map((n) => ({ ...n, read: true })))
-            }
+            disabled={visibleItems.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+            onClick={markAllRead}
           >
             <CheckCheck className="size-3.5" />
             Mark all read
           </button>
+          <button
+            type="button"
+            disabled={visibleItems.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950/50 disabled:pointer-events-none disabled:opacity-40"
+            onClick={clearAllNotifications}
+          >
+            <Trash2 className="size-3.5" />
+            Clear all
+          </button>
         </div>
         <div className="min-h-[12rem] flex-1 overflow-y-auto overscroll-contain">
-          {items.length === 0 ? (
+          {visibleItems.length === 0 ? (
             <p className="px-4 py-10 text-center text-sm text-muted-foreground">
               No notifications — you&apos;re caught up.
             </p>
           ) : (
-            items.map((n) => (
-              <Link
+            visibleItems.map((n) => (
+              <div
                 key={n.id}
-                href={n.href || "/dashboard"}
-                onClick={() => {
-                  setItems((prev) =>
-                    prev.map((item) =>
-                      item.id === n.id ? { ...item, read: true } : item
-                    )
-                  )
-                  setOpen(false)
-                }}
                 className={cn(
-                  "block border-b border-border px-4 py-3.5 transition-colors hover:bg-muted/70",
+                  "flex items-start gap-2 border-b border-border px-4 py-3.5 transition-colors hover:bg-muted/70",
                   !n.read && "bg-olive-soft/50"
                 )}
               >
-                <div className="flex items-start gap-3">
+                <Link
+                  href={n.href || "/dashboard"}
+                  onClick={() => {
+                    markRead(n.id)
+                    setOpen(false)
+                  }}
+                  className="flex min-w-0 flex-1 items-start gap-3"
+                >
                   <span
                     className={cn(
                       "mt-1.5 size-2 shrink-0 rounded-full",
@@ -101,8 +187,17 @@ export function NotificationsButton({
                       {n.createdAt}
                     </p>
                   </div>
-                </div>
-              </Link>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => deleteNotification(n.id)}
+                  aria-label={`Delete notification: ${n.title}`}
+                  title="Delete notification"
+                  className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              </div>
             ))
           )}
         </div>

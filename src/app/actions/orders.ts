@@ -47,8 +47,23 @@ function formToInput(formData: FormData): OrderInput {
   const deliveryFee = orderType === "food_delivery" ? num(formData.get("delivery_fee")) : 0
   const stylingFee = orderType === "event_catering" ? num(formData.get("styling_fee")) : 0
   const totalPrice = productFee + deliveryFee + stylingFee
-  const amountPaid = num(formData.get("amount_paid"))
+  const paymentCurrency = String(formData.get("payment_currency") || "CAD").toUpperCase() as PaymentCurrency
+  const ngnPerCad = Math.max(1, num(formData.get("payment_ngn_rate")) || 1150)
+  const rawAmountPaid = num(formData.get("amount_paid"))
   const paymentStatus = String(formData.get("payment_status") || "pending") as PaymentStatus
+  let amountPaid =
+    paymentCurrency === "NGN" ? ngnToCad(rawAmountPaid, ngnPerCad) : rawAmountPaid
+  if (paymentStatus === "paid" && amountPaid === 0 && totalPrice > 0) {
+    amountPaid = totalPrice
+  }
+  const baseNotes = String(formData.get("notes") || "") || null
+  const currencyNote =
+    paymentCurrency === "NGN" && rawAmountPaid > 0
+      ? `Payment recorded in Naira: ${formatNaira(rawAmountPaid)} (≈ ${formatMoney(amountPaid)} at ₦${ngnPerCad}/CAD).`
+      : null
+  const notes = currencyNote
+    ? [baseNotes, currencyNote].filter(Boolean).join("\n")
+    : baseNotes
 
   return {
     order_type: orderType,
@@ -73,7 +88,7 @@ function formToInput(formData: FormData): OrderInput {
     amount_paid: amountPaid,
     payment_status: paymentStatus,
     status: (String(formData.get("status") || "pending") as OrderStatus) || "pending",
-    notes: String(formData.get("notes") || "") || null,
+    notes,
     line_items: lineItems,
   }
 }
@@ -120,7 +135,12 @@ export async function updateOrderAction(
   }
 }
 
-export type PaymentActionState = { error?: string }
+export type PaymentActionState = {
+  error?: string
+  ok?: boolean
+  message?: string
+  timestamp?: number
+}
 
 export async function recordPaymentAction(
   orderId: string,
@@ -154,7 +174,7 @@ export async function recordPaymentAction(
     revalidatePath("/orders")
     revalidatePath("/finance")
     revalidatePath(`/orders/${order.id}`)
-    redirect(`/orders/${order.id}`)
+    return { ok: true, message: noteLine, timestamp: Date.now() }
   } catch (error) {
     if (error && typeof error === "object" && "digest" in error) throw error
     return { error: "Could not record payment. Please try again." }

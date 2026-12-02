@@ -1,7 +1,7 @@
 import "server-only"
 import { randomUUID } from "crypto"
 import { createAdminClient } from "@/lib/supabase/admin"
-import { balanceDue } from "@/lib/format"
+import { isUnpaidOrder } from "@/lib/format"
 import type {
   Customer,
   MenuCategory,
@@ -181,7 +181,7 @@ function applyFilters(orders: Order[], filters: OrderFilters): Order[] {
   }
   if (filters.payment && filters.payment !== "all") {
     if (filters.payment === "unpaid") {
-      result = result.filter((o) => balanceDue(o.total_price, o.amount_paid) > 0)
+      result = result.filter(isUnpaidOrder)
     } else {
       result = result.filter((o) => o.payment_status === filters.payment)
     }
@@ -257,8 +257,9 @@ export async function dbListOrders(filters: OrderFilters = {}): Promise<Order[]>
 
 export async function dbGetOrderById(id: string): Promise<Order | null> {
   const db = client()
-  let { data, error } = await db.from("orders").select("*").eq("id", id).maybeSingle()
-  if (error) throw error
+  const first = await db.from("orders").select("*").eq("id", id).maybeSingle()
+  if (first.error) throw first.error
+  let data = first.data
   if (!data) {
     const byNumber = await db.from("orders").select("*").eq("order_number", id).maybeSingle()
     if (byNumber.error) throw byNumber.error

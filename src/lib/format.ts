@@ -81,6 +81,21 @@ export function balanceDue(total: number, paid: number): number {
   return Math.max(0, (total || 0) - (paid || 0))
 }
 
+export function isUnpaidOrder(order: {
+  total_price: number
+  amount_paid: number
+  payment_status: PaymentStatus
+  status: OrderStatus
+}): boolean {
+  if (order.status === "cancelled") return false
+  if (balanceDue(order.total_price, order.amount_paid) > 0) return true
+  return (
+    order.payment_status === "pending" ||
+    order.payment_status === "partial" ||
+    order.payment_status === "failed"
+  )
+}
+
 export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
   return `${count} ${count === 1 ? singular : plural}`
 }

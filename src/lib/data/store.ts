@@ -19,7 +19,7 @@ import {
   seedOrders,
 } from "@/lib/data/seed"
 import { canUseSupabaseData } from "@/lib/supabase/admin"
-import { balanceDue, formatMoney, formatRelativeTime } from "@/lib/format"
+import { balanceDue, formatMoney, formatRelativeTime, isUnpaidOrder } from "@/lib/format"
 import type {
   AppNotification,
   Customer,
@@ -36,7 +36,7 @@ async function ready() {
   await connection()
 }
 
-async function useSupabase(): Promise<boolean> {
+async function shouldUseSupabase(): Promise<boolean> {
   if (!canUseSupabaseData()) return false
   try {
     await ensureSupabaseSeeded()
@@ -86,13 +86,13 @@ function withCustomer(order: Order): Order {
 
 export async function listCategories(): Promise<MenuCategory[]> {
   await ready()
-  if (await useSupabase()) return dbListCategories()
+  if (await shouldUseSupabase()) return dbListCategories()
   return getStore().categories.slice().sort((a, b) => a.sort_order - b.sort_order)
 }
 
 export async function listMenuItems(): Promise<MenuItem[]> {
   await ready()
-  if (await useSupabase()) return dbListMenuItems()
+  if (await shouldUseSupabase()) return dbListMenuItems()
   return getStore()
     .menuItems.slice()
     .filter((item) => item.is_active)
@@ -101,7 +101,7 @@ export async function listMenuItems(): Promise<MenuItem[]> {
 
 export async function listCustomers(): Promise<Customer[]> {
   await ready()
-  if (await useSupabase()) return dbListCustomers()
+  if (await shouldUseSupabase()) return dbListCustomers()
   return getStore()
     .customers.slice()
     .sort((a, b) => a.name.localeCompare(b.name))
@@ -126,7 +126,7 @@ export async function getCustomerStats() {
 
 export async function listOrders(filters: OrderFilters = {}): Promise<Order[]> {
   await ready()
-  if (await useSupabase()) return dbListOrders(filters)
+  if (await shouldUseSupabase()) return dbListOrders(filters)
 
   let orders = getStore().orders.map(withCustomer)
 
@@ -135,7 +135,7 @@ export async function listOrders(filters: OrderFilters = {}): Promise<Order[]> {
   }
   if (filters.payment && filters.payment !== "all") {
     if (filters.payment === "unpaid") {
-      orders = orders.filter((o) => balanceDue(o.total_price, o.amount_paid) > 0)
+      orders = orders.filter(isUnpaidOrder)
     } else {
       orders = orders.filter((o) => o.payment_status === filters.payment)
     }
@@ -185,7 +185,7 @@ export async function listOrders(filters: OrderFilters = {}): Promise<Order[]> {
 
 export async function getOrderById(id: string): Promise<Order | null> {
   await ready()
-  if (await useSupabase()) return dbGetOrderById(id)
+  if (await shouldUseSupabase()) return dbGetOrderById(id)
   const order = getStore().orders.find((o) => o.id === id || o.order_number === id)
   return order ? withCustomer(order) : null
 }
@@ -216,15 +216,18 @@ export async function getDashboardStats() {
       o.event_date <= in7Str &&
       o.status !== "cancelled"
   )
-  const outstanding = orders
-    .filter((o) => o.payment_status === "pending" || o.payment_status === "partial")
-    .reduce((sum, o) => sum + Math.max(0, o.total_price - o.amount_paid), 0)
+  const unpaidOrders = orders.filter(isUnpaidOrder)
+  const outstanding = unpaidOrders.reduce(
+    (sum, o) => sum + balanceDue(o.total_price, o.amount_paid),
+    0
+  )
   const revenueThisMonth = orders
     .filter((o) => o.event_date >= monthStart && o.payment_status !== "failed")
     .reduce((sum, o) => sum + o.amount_paid, 0)
 
   return {
     upcomingCount: upcoming.length,
+    unpaidCount: unpaidOrders.length,
     outstandingBalance: outstanding,
     revenueThisMonth,
     upcomingOrders: upcoming.slice(0, 6),
@@ -267,8 +270,11 @@ export async function getFinanceSummary(from?: string, to?: string) {
   if (to) orders = orders.filter((o) => o.event_date <= to)
 
   const totalRevenue = orders.reduce((sum, o) => sum + o.amount_paid, 0)
-  const outstandingBalance = orders.reduce(
-    (sum, o) => sum + Math.max(0, o.total_price - o.amount_paid),
+  const withBalances = orders
+    .filter(isUnpaidOrder)
+    .sort((a, b) => b.event_date.localeCompare(a.event_date))
+  const outstandingBalance = withBalances.reduce(
+    (sum, o) => sum + balanceDue(o.total_price, o.amount_paid),
     0
   )
 
@@ -280,10 +286,6 @@ export async function getFinanceSummary(from?: string, to?: string) {
       .filter((o) => o.order_type === "event_catering")
       .reduce((sum, o) => sum + o.amount_paid, 0),
   }
-
-  const withBalances = orders
-    .filter((o) => o.total_price - o.amount_paid > 0)
-    .sort((a, b) => b.event_date.localeCompare(a.event_date))
 
   return {
     totalRevenue,
@@ -330,7 +332,7 @@ function upsertCustomerFromOrder(input: OrderInput): string {
 
 export async function createOrder(input: OrderInput): Promise<Order> {
   await ready()
-  if (await useSupabase()) return dbCreateOrder(input)
+  if (await shouldUseSupabase()) return dbCreateOrder(input)
 
   const store = getStore()
   const now = new Date().toISOString()
@@ -358,7 +360,7 @@ export async function createOrder(input: OrderInput): Promise<Order> {
 
 export async function updateOrder(id: string, input: OrderInput): Promise<Order | null> {
   await ready()
-  if (await useSupabase()) return dbUpdateOrder(id, input)
+  if (await shouldUseSupabase()) return dbUpdateOrder(id, input)
 
   const store = getStore()
   const index = store.orders.findIndex((o) => o.id === id)
@@ -415,7 +417,7 @@ export async function recordPayment(
     ? [existing.notes, noteLine].filter(Boolean).join("\n")
     : existing.notes
 
-  if (await useSupabase()) {
+  if (await shouldUseSupabase()) {
     return dbRecordPayment(existing.id, nextPaid, paymentStatus, notes)
   }
 
@@ -442,7 +444,7 @@ export async function getAppNotifications(limit = 12): Promise<AppNotification[]
   const items: AppNotification[] = []
 
   const unpaid = orders
-    .filter((o) => balanceDue(o.total_price, o.amount_paid) > 0 && o.status !== "cancelled")
+    .filter(isUnpaidOrder)
     .sort((a, b) => balanceDue(b.total_price, b.amount_paid) - balanceDue(a.total_price, a.amount_paid))
     .slice(0, 6)
 
@@ -451,7 +453,10 @@ export async function getAppNotifications(limit = 12): Promise<AppNotification[]
     items.push({
       id: `balance-${order.id}`,
       title: "Balance due",
-      body: `${order.order_number} · ${order.customer_name} still owes ${formatMoney(due)}.`,
+      body:
+        due > 0
+          ? `${order.order_number} · ${order.customer_name} still owes ${formatMoney(due)}.`
+          : `${order.order_number} · ${order.customer_name} payment is ${order.payment_status}.`,
       href: `/orders/${order.id}`,
       read: false,
       createdAt: formatRelativeTime(order.updated_at) || "Recently",
